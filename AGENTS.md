@@ -2,9 +2,9 @@
 
 ## Project Overview
 
-Single-file SwiftBar/xbar menu bar plugin for macOS that displays GitHub Copilot AI Credits usage. Written in pure Python 3 with no external dependencies.
+Single-file SwiftBar/xbar menu bar plugin for macOS that displays GitHub Copilot AI Credits usage and Cursor included usage. Written in pure Python 3 with no external dependencies.
 
-This repo is a fork of https://github.com/bristena-op/copilot-usage-tracker, modified to show AI Credits instead of Premium Requests, with per-model breakdown, burn-rate indicator, monthly reset countdown, total cost, and optional OpenRouter balance tracking.
+This repo is a fork of https://github.com/bristena-op/copilot-usage-tracker, modified to show AI Credits instead of Premium Requests, with per-model breakdown, burn-rate indicator, monthly reset countdown, total cost, optional Cursor usage, and optional OpenRouter balance tracking.
 
 ## Key Files
 
@@ -58,6 +58,10 @@ See `.env.example` for all variables:
 - `ORANGE_THRESHOLD` — Burn-rate warning threshold; `1.0` means usage is on expected monthly pace
 - `RED_THRESHOLD` — Burn-rate critical threshold; `1.2` means usage is 20% ahead of expected pace
 - `OPENROUTER_MANAGEMENT_KEY` — Optional OpenRouter Management API key
+- `SHOW_COPILOT`, `SHOW_CURSOR`, `SHOW_OPENROUTER` — `true` or `false`. Missing means the section is on. Menu clicks write these keys and leave tokens unchanged
+- `MENU_BAR` — `copilot` or `cursor`. Missing means Copilot. The menu bar shows that one percentage
+
+Cursor does not use an API key. A user Cursor key cannot read plan usage. The plugin reads `cursorAuth/accessToken` from Cursor's `state.vscdb`. When the value starts with `cursor-safe-storage:v1:`, decrypt it with the Keychain item `Cursor Safe Storage` / `Cursor Key` (`security` and `openssl`, no Python crypto package). The first prompt must be **Always Allow** so the two-minute refresh does not ask again. Do not write Cursor's database and do not cache the token in a file.
 
 ## SwiftBar Metadata Headers
 
@@ -81,6 +85,16 @@ All SwiftBar/xbar behavior is controlled via comment headers at the top of `copi
 - Response field used for totals: `usageItems[].grossQuantity`
 - Response field used for cost: `usageItems[].grossAmount`
 
+## Cursor usage
+
+- Storage: `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb`, read-only
+- Endpoint: `POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage`
+- Auth: `Bearer` JWT, `Content-Type: application/json`, `Connect-Protocol-Version: 1`, body `{}`
+- Percentage: `planUsage.totalPercentUsed`. Dollar fields are cents and may be absent; show the percentage when they are
+- Burn rate uses `billingCycleStart` / `billingCycleEnd` and the same `ORANGE_THRESHOLD` / `RED_THRESHOLD`
+- On HTTP 401 after a successful decrypt, refresh once in memory via `POST https://api2.cursor.sh/oauth/token` and retry. Do not persist the new token
+- This endpoint is undocumented and can change. A Cursor failure stays inside the Cursor section
+
 ## OpenRouter API
 
 - Endpoint: `GET /api/v1/credits`
@@ -93,14 +107,15 @@ All SwiftBar/xbar behavior is controlled via comment headers at the top of `copi
 
 Plugin prints to stdout in SwiftBar format:
 
-1. First line → menu bar title, usually usage percentage with color
+1. First line → one menu-bar percentage, `C 12.3%` or `Cu 46.0%`, colored by that provider's burn rate. `C off` / `Cu off` when that section is hidden. `C err` / `Cu err` when it failed. Do not substitute the other provider
 2. `---` separator
 3. Dropdown content:
-   - GitHub Copilot section with burn-rate bar, credits progress bar, per-model breakdown, total cost, reset countdown, and GitHub link
-   - Optional OpenRouter section with remaining balance, spent/loaded credits, activity link, and logs link
-   - Footer separator and refresh action
+   - GitHub Copilot section, when `SHOW_COPILOT` is on, with burn-rate bar, credits progress bar, per-model breakdown, total cost, reset countdown, and GitHub link. Missing GitHub settings stay inside this section
+   - Cursor section, when `SHOW_CURSOR` is on, with burn rate, included usage, Auto and API percents when present, on-demand spend when non-zero, cycle reset, and Cursor link
+   - Optional OpenRouter section, when a management key is set and `SHOW_OPENROUTER` is on
+   - Footer with section toggles, the menu-bar source, and refresh
 
-If configuration is missing, the plugin prints setup instructions instead of API data.
+Menu actions run this script with `param1=toggle` or `param1=menubar` and must update only the matching `.env` key, then exit without printing the menu. Disabled sections are not requested.
 
 ## Development
 

@@ -18,8 +18,11 @@ A SwiftBar/xbar menu bar widget that shows your GitHub Copilot AI Credits usage 
 - Progress bar with credits used/total
 - Days until monthly reset
 - **OpenRouter integration** (optional): Track loaded credits, all-time spend, and remaining balance
-  - OpenRouter section appears only when a management key is configured
+  - OpenRouter section appears only when a management key is configured and the section is on
   - View links to OpenRouter activity and logs
+- **Cursor included usage** from the login already saved in the Cursor app. No Cursor API key
+- Menu bar shows **one** percentage, Copilot (`C`) or Cursor (`Cu`). Choose it in the dropdown
+- Dropdown switches turn Copilot, Cursor, and OpenRouter on or off
 
 ## Screenshots
 ![Dropdown](screenshot.png)
@@ -67,6 +70,8 @@ brew install swiftbar
    - `PLAN_LIMIT`: Your monthly AI Credits limit. Examples: Pro `1500`, Pro+ `7000`, Max `20000`
    - `ORANGE_THRESHOLD`: Burn-rate warning threshold. `1.0` means at expected pace
    - `RED_THRESHOLD`: Burn-rate critical threshold. `1.2` means 20% ahead of expected pace
+   - `SHOW_COPILOT`, `SHOW_CURSOR`, `SHOW_OPENROUTER`: `true` or `false`. Missing means on
+   - `MENU_BAR`: `copilot` or `cursor`. Missing means Copilot. The menu bar never shows both
 
 4. **(Optional) Configure OpenRouter:**
    ```env
@@ -114,6 +119,13 @@ To change, edit the header at the top of `copilot-spending.py`:
 ### OpenRouter (Optional)
 - `GET /api/v1/credits` — Current loaded credits, all-time usage, and remaining balance
 
+### Cursor
+- No API key. The plugin reads the local Cursor login and, when Cursor has sealed it, decrypts it with the macOS Keychain item `Cursor Safe Storage`
+- The first refresh asks for Keychain access. Choose **Always Allow**. Later refreshes stay silent while the login keychain is unlocked
+- `POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage` — included usage for the current billing cycle. This is the endpoint the Cursor app uses and it can change
+
+The dropdown can show Copilot and Cursor together. The menu bar shows only the provider selected with `MENU_BAR`. Click **Menu bar: Copilot** or **Menu bar: Cursor** to switch. Click the provider name to hide or show that section. Those clicks update the `SHOW_*` and `MENU_BAR` keys in `.env`.
+
 ## Troubleshooting
 
 **Plugin not appearing**
@@ -125,6 +137,13 @@ To change, edit the header at the top of `copilot-spending.py`:
 - Verify `GITHUB_TOKEN` is correct and has "Plan" permission
 - Check `GITHUB_USERNAME` matches your GitHub account
 - Ensure token hasn't expired
+
+**Cursor asks for Keychain every refresh**
+- Choose **Always Allow** for `Cursor Safe Storage`. **Allow** once asks again on the next refresh
+
+**Cursor shows a sign-in error**
+- Open Cursor and confirm you are signed in
+- If the message mentions Keychain, allow `Cursor Safe Storage` and choose **Always Allow**
 
 **Wrong usage numbers**
 - Verify you're on the correct plan (Pro vs Pro+)
@@ -140,7 +159,7 @@ python3 copilot-spending.py
 ```
 
 SwiftBar format reference:
-- Menu bar title (first line): `25.4% | color=#3fb950`
+- Menu bar title (first line): `C 25.4% | color=#8c959f` or `Cu 25.4% | color=#8c959f`
 - Dropdown separator: `---`
 - Standard output format for menu items
 
