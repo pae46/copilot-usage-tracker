@@ -4,7 +4,7 @@
 # <xbar.version>v1.0</xbar.version>
 # <xbar.author>pae46</xbar.author>
 # <xbar.author.github>pae46</xbar.author.github>
-# <xbar.desc>GitHub Copilot and Cursor usage, with per-model Copilot breakdown and optional OpenRouter balance.</xbar.desc>
+# <xbar.desc>GitHub Copilot and Cursor usage, with per-model breakdown and optional OpenRouter balance.</xbar.desc>
 # <xbar.dependencies>python3</xbar.dependencies>
 # <xbar.abouturl>https://github.com/pae46/copilot-usage-tracker</xbar.abouturl>
 
@@ -30,10 +30,11 @@ import math
 import sqlite3
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
 import urllib.error
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from calendar import monthrange
 from pathlib import Path
 
@@ -42,6 +43,7 @@ CURSOR_DB = Path.home() / "Library/Application Support/Cursor/User/globalStorage
 CURSOR_SAFE_PREFIX = "cursor-safe-storage:v1:"
 CURSOR_OAUTH_CLIENT_ID = "KbZUR41cY7W6zRSdpSUJ7I7mLYBKOCmB"
 CURSOR_USAGE_URL = "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage"
+CURSOR_BILLING_URL = "https://cursor.com/api/dashboard/v2/query-billing-items"
 
 
 def load_env_file(env_path=".env"):
@@ -301,10 +303,10 @@ def refresh_cursor_access(refresh_token):
     return access
 
 
-def fetch_cursor_period(token):
+def cursor_rpc(token, url, payload):
     request = urllib.request.Request(
-        CURSOR_USAGE_URL,
-        data=b"{}",
+        url,
+        data=json.dumps(payload).encode(),
         headers={
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
@@ -321,32 +323,181 @@ def fetch_cursor_period(token):
         return {"error": str(e)}
 
 
+def fetch_cursor_period(token):
+    return cursor_rpc(token, CURSOR_USAGE_URL, {})
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A dashboard redirect is an auth failure. Do not follow it with the cookie."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def count_value(value):
+    """Non-negative integer from a JSON number or a Connect int64 string."""
+    if isinstance(value, bool) or value is None or value == "":
+        return 0
+    try:
+        number = int(float(value))
+    except (TypeError, ValueError):
+        return 0
+    return max(0, number)
+
+
+def cursor_user_id(token):
+    """User id from the access-token subject. The dashboard cookie needs it."""
+    try:
+        part = token.split(".")[1]
+        part += "=" * (-len(part) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(part))
+        sub = str(claims.get("sub") or "")
+    except Exception:
+        return None
+    user = sub.rsplit("|", 1)[-1]
+    if not user or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_" for ch in user):
+        return None
+    return user
+
+
+def ms_to_iso(value):
+    moment = datetime.fromtimestamp(int(value) / 1000, timezone.utc)
+    return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
+
+
+def cycle_windows(start_ms, end_ms):
+    """Billing windows of at most 30 days. The dashboard rejects longer ranges."""
+    start_ms = int(start_ms)
+    end_ms = int(end_ms)
+    if end_ms <= start_ms:
+        return []
+    span = 30 * 24 * 60 * 60 * 1000
+    windows = []
+    cursor = start_ms
+    while cursor < end_ms:
+        nxt = min(cursor + span, end_ms)
+        windows.append((cursor, nxt))
+        cursor = nxt
+    return windows
+
+
+def item_tokens(row):
+    total = count_value(row.get("totalTokens"))
+    if total:
+        return total
+    usage = row.get("usage")
+    if not isinstance(usage, dict):
+        return 0
+    return sum(count_value(value) for key, value in usage.items() if "token" in str(key).lower())
+
+
+def add_billing_models(merged, items):
+    """Sum tokens by displayExtras.model. Email and other extras stay unused."""
+    if not isinstance(items, list):
+        return
+    for row in items:
+        if not isinstance(row, dict):
+            continue
+        extras = row.get("displayExtras")
+        name = extras.get("model") if isinstance(extras, dict) else None
+        if not name:
+            continue
+        slot = merged.setdefault(str(name), {"model": str(name), "tokens": 0, "cents": 0})
+        slot["tokens"] += item_tokens(row)
+
+
+def fetch_billing_page(cookie, params):
+    url = CURSOR_BILLING_URL + "?" + urllib.parse.urlencode(params)
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/json",
+            "Cookie": cookie,
+            "Origin": "https://cursor.com",
+        },
+        method="GET",
+    )
+    opener = urllib.request.build_opener(_NoRedirect)
+    try:
+        with opener.open(request, timeout=20) as response:
+            payload = json.loads(response.read().decode())
+    except Exception:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def fetch_cursor_models(token, start_ms, end_ms):
+    """Per-model token totals for one billing cycle, from the dashboard items."""
+    user = cursor_user_id(token)
+    if not user:
+        return []
+    cookie = f"WorkosCursorSessionToken={urllib.parse.quote(user, safe='')}%3A%3A{token}"
+    merged = {}
+    for window_start, window_end in cycle_windows(start_ms, end_ms):
+        page_cursor = None
+        for _ in range(20):
+            params = {
+                "scope": "user",
+                "startTime": ms_to_iso(window_start),
+                "endTime": ms_to_iso(window_end),
+                "pageSize": "200",
+                "product": "cursor",
+            }
+            if page_cursor:
+                params["cursor"] = page_cursor
+            payload = fetch_billing_page(cookie, params)
+            if payload is None:
+                return list(merged.values())
+            add_billing_models(merged, payload.get("data"))
+            page = payload.get("pagination")
+            page = page if isinstance(page, dict) else {}
+            page_cursor = page.get("nextCursor") if page.get("hasMore") else None
+            if not page_cursor:
+                break
+    return list(merged.values())
+
+
+def attach_cursor_models(token, data):
+    """Add per-model rows for this billing cycle. A failure leaves the totals alone."""
+    start = data.get("billingCycleStart")
+    end = data.get("billingCycleEnd")
+    if start in (None, "") or end in (None, ""):
+        return data
+    try:
+        models = fetch_cursor_models(token, start, end)
+    except Exception:
+        return data
+    if models:
+        data["models"] = models
+    return data
+
+
 def fetch_cursor_data():
     """Fetch included Cursor usage for the current billing cycle."""
     stored_access = read_cursor_storage("cursorAuth/accessToken")
     access_token, error = unseal_cursor_token(stored_access)
     if error:
         return {"error": error}
-    data = fetch_cursor_period(access_token)
-    if data.get("error") != 401:
-        if isinstance(data.get("error"), int):
-            return {"error": f"HTTP {data['error']}"}
-        return data
-
-    stored_refresh = read_cursor_storage("cursorAuth/refreshToken")
-    refresh_token = None
-    if stored_refresh and stored_refresh != stored_access:
-        refresh_token, _ = unseal_cursor_token(stored_refresh)
-        if refresh_token == access_token:
-            refresh_token = None
-    renewed = refresh_cursor_access(refresh_token) if refresh_token else None
-    if renewed:
-        data = fetch_cursor_period(renewed)
+    token = access_token
+    data = fetch_cursor_period(token)
     if data.get("error") == 401:
-        return {"error": "Sign in to Cursor"}
+        stored_refresh = read_cursor_storage("cursorAuth/refreshToken")
+        refresh_token = None
+        if stored_refresh and stored_refresh != stored_access:
+            refresh_token, _ = unseal_cursor_token(stored_refresh)
+            if refresh_token == access_token:
+                refresh_token = None
+        renewed = refresh_cursor_access(refresh_token) if refresh_token else None
+        if renewed:
+            token = renewed
+            data = fetch_cursor_period(token)
+        if data.get("error") == 401:
+            return {"error": "Sign in to Cursor"}
     if isinstance(data.get("error"), int):
         return {"error": f"HTTP {data['error']}"}
-    return data
+    if data.get("error"):
+        return data
+    return attach_cursor_models(token, data)
 
 
 def fetch_openrouter_data():
@@ -443,6 +594,16 @@ def format_number(num):
 def format_badge(num):
     """Format number with comma separator (safe for SwiftBar badge param)."""
     return f"{int(num):,}"
+
+
+def format_tokens(num):
+    """Compact token count for a menu row."""
+    num = int(num)
+    if num >= 1_000_000:
+        return f"{num / 1_000_000:.1f}M"
+    if num >= 1_000:
+        return f"{num / 1_000:.1f}k"
+    return str(num)
 
 
 def meter_bar(fraction):
@@ -582,6 +743,38 @@ def render_copilot(data):
     print("View on GitHub | href=https://github.com/settings/copilot/features")
 
 
+def render_cursor_models(models):
+    """Top models for this cycle, as a share of tokens. Cents are the fallback."""
+    if not models:
+        return
+    use_tokens = any(item["tokens"] > 0 for item in models)
+
+    def amount(item):
+        return item["tokens"] if use_tokens else item["cents"]
+
+    ranked = [item for item in models if amount(item) > 0]
+    if not ranked:
+        return
+    total = sum(amount(item) for item in ranked)
+    shown = sorted(ranked, key=amount, reverse=True)[:5]
+    max_name_len = max(len(item["model"]) for item in shown)
+
+    def quantity(value):
+        if use_tokens:
+            return format_tokens(value)
+        return f"${value / 100:.2f}"
+
+    max_qty_len = max(len(quantity(amount(item))) for item in shown)
+    for item in shown:
+        value = amount(item)
+        pct = (value / total * 100) if total > 0 else 0
+        mini_filled = int(pct * 8 / 100)
+        mini_bar = ("█" * mini_filled) + "▓▒" + ("░" * (8 - mini_filled))
+        padded_name = item["model"].ljust(max_name_len)
+        padded_qty = quantity(value).rjust(max_qty_len)
+        print(f"{padded_name}  {mini_bar}  {pct:5.1f}%  {padded_qty} | size=11 font=Menlo")
+
+
 def render_cursor(data):
     """Render Cursor included usage for the current billing cycle."""
     print("---")
@@ -605,10 +798,9 @@ def render_cursor(data):
     else:
         print(f"{meter_bar(percent_clamped / 100)}  {percent:.1f}% included | size=12 color={color} font=Menlo")
 
-    auto = optional_number(plan.get("autoPercentUsed"))
+    render_cursor_models(data.get("models") or [])
+
     api = optional_number(plan.get("apiPercentUsed"))
-    if auto is not None:
-        print(f"Auto {auto:.1f}% | size=11 font=Menlo")
     if api is not None:
         print(f"API {api:.1f}% | size=11 font=Menlo")
 

@@ -20,7 +20,7 @@ A SwiftBar/xbar menu bar widget that shows your GitHub Copilot AI Credits usage 
 - **OpenRouter integration** (optional): Track loaded credits, all-time spend, and remaining balance
   - OpenRouter section appears only when a management key is configured and the section is on
   - View links to OpenRouter activity and logs
-- **Cursor included usage** from the login already saved in the Cursor app. No Cursor API key
+- **Cursor included usage** from the login already saved in the Cursor app, with a per-model breakdown for the current billing cycle. No Cursor API key
 - Menu bar shows **one** percentage, Copilot (`C`) or Cursor (`Cu`). Choose it in the dropdown
 - Dropdown switches turn Copilot, Cursor, and OpenRouter on or off
 
@@ -123,6 +123,7 @@ To change, edit the header at the top of `copilot-spending.py`:
 - No API key. The plugin reads the local Cursor login and, when Cursor has sealed it, decrypts it with the macOS Keychain item `Cursor Safe Storage`
 - The first refresh asks for Keychain access. Choose **Always Allow**. Later refreshes stay silent while the login keychain is unlocked
 - `POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage` — included usage for the current billing cycle. This is the endpoint the Cursor app uses and it can change
+- `GET https://cursor.com/api/dashboard/v2/query-billing-items` — per-model totals for that same cycle. The model name is `displayExtras.model`. The plugin sends the local login as a dashboard cookie and does not store it. If this call fails, the Cursor section still shows the totals
 
 The dropdown can show Copilot and Cursor together. The menu bar shows only the provider selected with `MENU_BAR`. Click **Menu bar: Copilot** or **Menu bar: Cursor** to switch. Click the provider name to hide or show that section. Those clicks update the `SHOW_*` and `MENU_BAR` keys in `.env`.
 
