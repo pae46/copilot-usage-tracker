@@ -20,7 +20,7 @@ A SwiftBar/xbar menu bar widget that shows your GitHub Copilot AI Credits usage 
 - **OpenRouter integration** (optional): Track loaded credits, all-time spend, and remaining balance
   - OpenRouter section appears only when a management key is configured and the section is on
   - View links to OpenRouter activity and logs
-- **Cursor included usage** from the login already saved in the Cursor app, with a per-model breakdown for the current billing cycle. No Cursor API key
+- **Cursor included usage** from the login already saved in the Cursor app, with a per-model breakdown for the current billing cycle and a forecast of when included usage runs out. No Cursor API key
 - Menu bar shows **one** percentage, Copilot (`C`) or Cursor (`Cu`). Choose it in the dropdown
 - Dropdown switches turn Copilot, Cursor, and OpenRouter on or off
 

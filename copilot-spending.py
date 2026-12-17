@@ -600,6 +600,25 @@ def format_cursor_reset(end, now=None):
     return f"Resets in {days} days"
 
 
+def included_limit_days(percent, start, end, now=None):
+    """Days until included usage hits 100% at the current pace.
+
+    None when that moment is after the cycle ends, or the pace cannot be read.
+    """
+    now = now or datetime.now()
+    if start is None or end is None or now >= end or percent <= 0:
+        return None
+    if percent >= 100:
+        return 0
+    elapsed = (now - start).total_seconds()
+    if elapsed <= 0:
+        return None
+    seconds_left = (100 - percent) * elapsed / percent
+    if seconds_left >= (end - now).total_seconds():
+        return None
+    return max(1, math.ceil(seconds_left / 86400))
+
+
 def format_number(num):
     """Format number with space thousands separator (for titles)."""
     return f"{int(num):,}".replace(",", " ")
@@ -797,7 +816,7 @@ def render_cursor(data):
         print(f"{data['error']} | size=11 color=#f85149")
         return
 
-    percent, ratio, _, end = cursor_totals(data)
+    percent, ratio, start, end = cursor_totals(data)
     percent_clamped = min(percent, 100)
     color = get_color(percent_clamped)
     burn_rate_color = get_burn_rate_color(ratio)
@@ -830,7 +849,15 @@ def render_cursor(data):
     text = format_cursor_reset(end)
     if text is None:
         text = f"Included usage {percent:.1f}%"
-    print(f"{text} | size=11 font=Menlo")
+    limit_days = included_limit_days(percent, start, end)
+    if limit_days == 0:
+        text += " / Limit reached"
+    elif limit_days == 1:
+        text += " / Limit in 1 day"
+    elif limit_days is not None:
+        text += f" / Limit in {limit_days} days"
+    color = " color=#f85149" if limit_days is not None else ""
+    print(f"{text} | size=11{color} font=Menlo")
     print("View on Cursor | href=https://cursor.com/dashboard/usage")
 
 
