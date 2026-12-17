@@ -92,6 +92,7 @@ All SwiftBar/xbar behavior is controlled via comment headers at the top of `copi
 - Auth: `Bearer` JWT, `Content-Type: application/json`, `Connect-Protocol-Version: 1`, body `{}`
 - Percentage: `planUsage.totalPercentUsed`. Dollar fields are cents and may be absent; show the percentage when they are
 - Burn rate uses `billingCycleStart` / `billingCycleEnd` and the same `ORANGE_THRESHOLD` / `RED_THRESHOLD`
+- Cycle reset: `Resets in N days` at 24 hours or more. Under one day, hours and minutes (`5h 12m`). Under one hour, minutes
 - Per-model rows: `GET https://cursor.com/api/dashboard/v2/query-billing-items` for the same cycle. Auth is a `WorkosCursorSessionToken` cookie built in memory from the JWT subject and the access token. Do not persist it. Query `scope=user`, `product=cursor`, ISO `startTime` and `endTime`, and `pageSize=200`. Split ranges longer than 30 days. Follow `pagination.nextCursor` for at most 20 pages per window. Model name is `displayExtras.model`. Sum `totalTokens` per model, and ignore `displayExtras.userEmail`. Show the top five as a share of tokens. If this call fails or returns nothing, keep the totals and do not show an error
 - On HTTP 401 after a successful decrypt, refresh once in memory via `POST https://api2.cursor.sh/oauth/token` and retry. Do not persist the new token
 - These endpoints are undocumented and can change. A Cursor failure stays inside the Cursor section

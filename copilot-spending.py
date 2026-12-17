@@ -577,13 +577,27 @@ def get_days_until_reset():
     return max(0, days_left)
 
 
-def days_until(end):
+def format_cursor_reset(end, now=None):
+    """Reset label for the Cursor billing cycle.
+
+    Full days at 24h or more. Hours and minutes under a day.
+    Minutes under an hour. None when the cycle end is missing.
+    """
     if end is None:
         return None
-    seconds = (end - datetime.now()).total_seconds()
+    now = now or datetime.now()
+    seconds = (end - now).total_seconds()
     if seconds <= 0:
-        return 0
-    return max(0, math.ceil(seconds / 86400))
+        return "Resets in 0m"
+    if seconds < 3600:
+        minutes = max(1, math.ceil(seconds / 60))
+        return f"Resets in {minutes}m"
+    if seconds < 86400:
+        hours = int(seconds // 3600)
+        minutes = int((seconds % 3600) // 60)
+        return f"Resets in {hours}h {minutes}m"
+    days = max(0, math.ceil(seconds / 86400))
+    return f"Resets in {days} days"
 
 
 def format_number(num):
@@ -813,11 +827,10 @@ def render_cursor(data):
     if on_demand is not None and on_demand > 0:
         print(f"On-demand: ${on_demand / 100:.2f} | size=11 font=Menlo")
 
-    remaining_days = days_until(end)
-    if remaining_days is None:
-        print(f"Included usage {percent:.1f}% | size=11 font=Menlo")
-    else:
-        print(f"Resets in {remaining_days} days | size=11 font=Menlo")
+    text = format_cursor_reset(end)
+    if text is None:
+        text = f"Included usage {percent:.1f}%"
+    print(f"{text} | size=11 font=Menlo")
     print("View on Cursor | href=https://cursor.com/dashboard/usage")
 
 
